@@ -1,2 +1,2 @@
-re
-pyspellchecker
+Pillow>=11.2.1
+pyspellchecker>=0.8,<1

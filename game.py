@@ -1,0 +1,112 @@
+"""Session-independent Wordle rules, word lists and image rendering."""
+from __future__ import annotations
+
+import json
+import random
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from io import BytesIO
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+WORD = re.compile(r"[a-zA-Z]{3,12}\Z")
+
+
+def feedback(answer: str, guess: str) -> tuple[int, ...]:
+    if len(answer) != len(guess):
+        raise ValueError("length mismatch")
+    result = [0] * len(answer)
+    remaining = Counter()
+    for i, (a, b) in enumerate(zip(answer, guess)):
+        if a == b:
+            result[i] = 2
+        else:
+            remaining[a] += 1
+    for i, letter in enumerate(guess):
+        if result[i] != 2 and remaining[letter]:
+            result[i] = 1
+            remaining[letter] -= 1
+    return tuple(result)
+
+
+def load_words(directory: Path) -> dict[int, dict[str, str]]:
+    by_length: dict[int, dict[str, str]] = {}
+    for path in sorted(directory.glob("*.json")):
+        with path.open(encoding="utf-8-sig") as stream:
+            data = json.load(stream)
+        if not isinstance(data, dict):
+            raise ValueError(f"Invalid dictionary: {path.name}")
+        for key, value in data.items():
+            if WORD.fullmatch(key):
+                definition = value.get("中释", "") if isinstance(value, dict) else value
+                by_length.setdefault(len(key), {})[key.upper()] = str(definition or "暂无释义")
+    if not by_length:
+        raise ValueError("No usable words")
+    return by_length
+
+
+def compile_patterns(text: str):
+    patterns = []
+    for value in text.split(";"):
+        value = value.strip()
+        if value:
+            patterns.append(re.compile(value, re.I))
+    return tuple(patterns)
+
+
+@dataclass
+class Game:
+    answer: str
+    definition: str
+    guesses: list[str] = field(default_factory=list)
+    hints: set[int] = field(default_factory=set)
+
+    @property
+    def attempts(self): return len(self.answer) + 1
+
+    @property
+    def won(self): return bool(self.guesses and self.guesses[-1] == self.answer)
+
+    @property
+    def done(self): return self.won or len(self.guesses) >= self.attempts
+
+    def guess(self, word: str):
+        word = word.upper()
+        if self.done or len(word) != len(self.answer) or not WORD.fullmatch(word):
+            raise ValueError("invalid guess")
+        if word in self.guesses:
+            raise ValueError("duplicate")
+        self.guesses.append(word)
+        return feedback(self.answer, word)
+
+    def hint(self):
+        known = self.hints | {i for word in self.guesses for i, pair in enumerate(zip(self.answer, word)) if pair[0] == pair[1]}
+        unknown = [i for i in range(len(self.answer)) if i not in known]
+        if len(known) < len(self.answer) - 1 and unknown:
+            self.hints.add(random.choice(unknown))
+            known |= self.hints
+        return " ".join(c if i in known else "_" for i, c in enumerate(self.answer))
+
+
+def render(game: Game, font_path: Path) -> bytes:
+    n, rows, cell, margin = len(game.answer), game.attempts, 56, 22
+    image = Image.new("RGB", (n * cell + margin * 2, rows * cell + margin * 2), "#f5f5f0")
+    draw = ImageDraw.Draw(image)
+    try:
+        font = ImageFont.truetype(str(font_path), 34)
+    except OSError:
+        font = ImageFont.load_default(size=32)
+    for row in range(rows):
+        guess = game.guesses[row] if row < len(game.guesses) else ""
+        marks = feedback(game.answer, guess) if guess else []
+        for i in range(n):
+            x, y = margin + i * cell, margin + row * cell
+            color = ["#787c7e", "#c9b458", "#538d4e"][marks[i]] if guess else "#ffffff"
+            draw.rounded_rectangle((x+2,y+2,x+cell-3,y+cell-3), radius=5, fill=color, outline="#c6c8c9", width=1)
+            if guess:
+                draw.text((x+cell/2, y+cell/2), guess[i], anchor="mm", font=font, fill="white")
+    buf = BytesIO()
+    image.save(buf, "JPEG", quality=95)
+    return buf.getvalue()

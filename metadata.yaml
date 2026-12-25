@@ -1,6 +1,12 @@
-name: Wordle 猜单词
-desc: Wordle游戏，支持指定位数，加入了单词拼写检查（通过spellchecker库和自定词库之一即可）、自定义词库显示字体（去main.py里替换掉“MinecraftAE.ttf”）、释义功能（写在插件目录的wordlist文件夹下的json文件）。
-help: 见Github页。
-version: v2.2.2
-author: Raven95676, whzc
+name: astrbot_plugin_wordle_2_cmd
+author: "Raven95676, whzc"
+display_name: Wordle 猜单词
+desc: 支持指令与消息触发、指定词长、拼写检查、自定义词库、释义和提示的 Wordle 游戏。
+version: "3.0.0"
 repo: https://github.com/whzcc/astrbot_plugin_wordle_2_cmd
+astrbot_version: ">=4.30.5,<5"
+category: game
+tags: [Wordle, 游戏, 英语, 单词]
+contributors:
+  - name: Raven95676
+  - name: whzc

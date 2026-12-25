@@ -1,8 +1,27 @@
 {
-    "custom_word_list": {
-        "type": "string",
-        "description": "自定义单词",
-        "hint": "这里的单词不会在游戏开始时被抽中，但是可以通过拼写检查。支持正则表达式，多个单词间用;连接。",
-        "default": ""
-    }
+  "custom_word_list": {
+    "type": "string",
+    "description": "额外允许的单词或正则表达式，以分号分隔",
+    "default": ""
+  },
+  "require_wake_for_guess": {
+    "type": "bool",
+    "description": "游戏中猜词是否必须唤醒 Bot（与普通消息监听独立）",
+    "default": false
+  },
+  "enable_command": {
+    "type": "bool",
+    "description": "启用 AstrBot 指令入口",
+    "default": true
+  },
+  "enable_llm_tool": {
+    "type": "bool",
+    "description": "启用 AI 工具调用",
+    "default": true
+  },
+  "enable_event_listener": {
+    "type": "bool",
+    "description": "启用普通关键词消息监听",
+    "default": false
+  }
 }

@@ -1,49 +1,18 @@
-# Wordle 猜单词游戏
+# Wordle 猜单词 3.0
 
-Forked from [astrbot_plugin_wordle](https://github.com/Raven95676/astrbot_plugin_wordle)
+统一指令版和消息版，保留市场 ID `Raven95676, whzc/astrbot_plugin_wordle_2_cmd`。
+面向 AstrBot 4.30.5（版本声明 >=4.30.5,<5；其他版本及平台仍需验证）。
 
-> [!important]
-> 猜单词时，直接对 Bot 说出单词即可。
->
-> 你可以使用这些指令：
-> 
-> ```
-> 开始游戏：/猜单词 (单词长度)
-> 例如：/猜单词 6
-> ```
-> ```
-> 获取提示：/猜单词 提示
-> ```
-> ```
-> 结束游戏：/猜单词 结束
-> ```
-> 
-> 这个版本响应聊天中的指令。
-> 
-> 如果你需要响应聊天中普通消息的版本，请前往 [astrbot_plugin_wordle_2_msg](https://github.com/whzcc/astrbot_plugin_wordle_2_msg) （即将弃用）。
->
+- `/猜单词` 或 `/猜单词 开始 6`：开始游戏（默认 5 字母）。
+- `/猜单词 提示`、`/猜单词 结束`。
+- 普通关键词消息监听默认关闭，开启后支持“猜单词”“猜单词 6”“猜单词提示”“猜单词结束”。
+- 游戏中发送正确长度英文单词。默认直接发送英文猜词即可；可开启 require_wake_for_guess 强制唤醒。这与普通关键词监听开关独立。
+- AI 工具默认开启，支持用户明确要求的开始、猜词、提示和结束操作。指令与 AI 工具可独立关闭。
+- 自定义词库位于 wordlist/，JSON 文件格式保留原有词条及“中释”；额外拼写规则使用分号分隔的完整匹配正则。
+- 游戏按 AstrBot 会话隔离，4 小时无操作自动过期。不会记录答案到日志。
 
-<img width="1175" height="623" alt="image" src="https://github.com/user-attachments/assets/9ce8f08b-b61d-4dec-9135-0518434df450" />
+旧消息版请先停用/卸载后安装本仓库，复制自定义词表及配置，运行中游戏不会迁移。
 
-Astrbot Wordle 游戏，支持指定位数——只需要单词表中存在该长度的单词。
+来源：[原始 Wordle 插件](https://github.com/Raven95676/astrbot_plugin_wordle)，词表来自 [nonebot-plugin-wordle](https://github.com/noneplugin/nonebot-plugin-wordle)。保留原项目 AGPL-3.0 许可与贡献者署名。
 
-**自定义词库和释义功能**。（修改在 ```.xxx.../wordlist``` 目录下的 json 文件。这里使用了 [nonebot-plugin-wordle](https://github.com/noneplugin/nonebot-plugin-wordle) 的单词表。）
-
-**自定义显示字体**。（在 ```main.py``` 里替换 ```MinecraftAE.ttf``` 为所需字体，字体的大小和位置可能也需要调整。）
-
-加入了**单词拼写检查**，用户的输入的单词不存在时则不会进行下一步。（通过 spellchecker 库和自定词库之一即可。）
-
-与原版相比，还优化了 “**猜单词提示**”的功能。现在用户获取提示时，如果一个正确字母都没有猜出来，插件会告诉其随机位置上的字母；如果猜出了部分字母，则插件会告知其顺序。
-
-原版似乎有一个无法向 QQ 平台发图片的 Bug（可能是因为试图发送 png 格式），这个项目换用 jpg，解决了这个 Bug。
-
-增加了**随机提示词**。
-
-添加了**防重复猜测**功能。
-
-优化了一些细节。
-
-启动时，插件会自动尝试安装 “pyspellchecker” 库。
-
-2.2.2: 优化两个可能引发错误的全局变量，修改正则表达式检查可能产生的 Bug。
-2.2.1：支持配置自定义拼写检查（支持正则表达式）
+依赖在 requirements.txt 声明，不运行时安装。图片使用内存字节发送，不创建临时文件；如无原字体，使用 Pillow 内置字体。保留已有字体资源；如果字体文件不存在，将自动使用 Pillow 内置字体。

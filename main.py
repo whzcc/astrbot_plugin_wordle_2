@@ -1,483 +1,216 @@
-import os
+from __future__ import annotations
+
+import asyncio
 import random
-import json
-from io import BytesIO
+import time
+from pathlib import Path
 
-from PIL import Image as ImageW     # 防止与"Image"发生冲突
-from PIL import ImageDraw, ImageFont
-
-from astrbot.api.all import *
-from astrbot.api.event import AstrMessageEvent
-from astrbot.api.star import Context, Star, register
-import re
-
-try:
-    os.system("python -m pip install pyspellchecker")    # 过去的版本中，通过requirements.txt的安装方式可能出现异常
-except:
-    logger.info("Pyspellchecker not installed this time.")
-
+from astrbot.api.event import AstrMessageEvent, MessageChain, filter
+from astrbot.api.message_components import Image, Plain
+from astrbot.api.star import Context, Star
+from astrbot.core.star.filter.command import GreedyStr
 from spellchecker import SpellChecker
 
-def re_spell_check(word: str, re_word_list: list):  # 支持正则表达式的自定义单词检查
-    if (
-        not re_word_list 
-        or len(re_word_list) == 0 
-        or (re_word_list[0] == "" and len(re_word_list) == 1)
-        ):
-        return
-    for each_word in re_word_list:
-        if re.search(f'{each_word}',word):
-            return True
-            
-class WordleGame:
-    def __init__(self, answer: str, word_dict: dict, explanation: str):
-        self.answer = answer.upper()
-        self.word_dict = word_dict
-        self.explanation = explanation
-        self.length = len(answer)
-        self.max_attempts = self.length + 1
-        self.guesses: list[str] = []
-        self.feedbacks: list[list[int]] = []
-        self.history_letters: list[str] = []
-        self.history_words: list[str] = []
-        self.plugin_dir = os.path.dirname(os.path.abspath(__file__))  # 获取当前文件所在目录
-        self.font_file = os.path.join(self.plugin_dir, "MinecraftAE.ttf")   # 这里可以修改字体为自定义字体
-        self._font = ImageFont.truetype(self.font_file, 40)  #设定字体、字号、字重
-
-    async def gen_image(self) -> bytes:
-        CELL_COLORS = {
-            2: (106, 170, 100),
-            1: (201, 180, 88),
-            0: (120, 124, 126),
-            -1: (211, 214, 218),
-        }
-        BACKGROUND_COLOR = (255, 255, 255)
-        TEXT_COLOR = (255, 255, 255)
-
-        CELL_SIZE = 60
-        CELL_MARGIN = 5
-        GRID_MARGIN = 5
-
-        cell_stride = CELL_SIZE + CELL_MARGIN
-        width = GRID_MARGIN * 2 + cell_stride * self.length - CELL_MARGIN
-        height = GRID_MARGIN * 2 + cell_stride * self.max_attempts - CELL_MARGIN
-
-        image = ImageW.new("RGB", (width, height), BACKGROUND_COLOR)
-        draw = ImageDraw.Draw(image)
-
-        for row in range(self.max_attempts):
-            y = GRID_MARGIN + row * cell_stride
-
-            for col in range(self.length):
-                x = GRID_MARGIN + col * cell_stride
-
-                if row < len(self.guesses) and col < len(self.guesses[row]):
-                    letter = self.guesses[row][col].upper()
-                    feedback_value = self.feedbacks[row][col]
-                    cell_color = CELL_COLORS[feedback_value]
-                else:
-                    letter = ""
-                    cell_color = CELL_COLORS[-1]
-
-                draw.rectangle(
-                    [x, y, x + CELL_SIZE, y + CELL_SIZE], fill=cell_color, outline=None
-                )
-
-                if letter:
-                    text_bbox = draw.textbbox((0, 0), letter, font=self._font)
-                    text_width = text_bbox[2] - text_bbox[0]
-                    text_height = text_bbox[3] - text_bbox[1]
-
-                    letter_x = x + (CELL_SIZE - text_width) // 2 + 2.5
-                    letter_y = y + (CELL_SIZE - text_height) // 2 + 1
-
-                    draw.text((letter_x, letter_y), letter, fill=TEXT_COLOR, font=self._font)
-
-        with BytesIO() as output:
-            image.save(output, format="PNG")
-            return output.getvalue()
-
-    async def gen_image_hint(self,word) -> bytes:    # 与gen_image()相似，但需要传参
-        CELL_COLORS = {
-            2: (106, 170, 100),
-            1: (201, 180, 88),
-            0: (120, 124, 126),
-            -1: (211, 214, 218),
-        }
-        BACKGROUND_COLOR = (255, 255, 255)
-        TEXT_COLOR = (255, 255, 255)
-
-        CELL_SIZE = 60
-        CELL_MARGIN = 5
-        GRID_MARGIN = 5
-
-        cell_stride = CELL_SIZE + CELL_MARGIN
-        width = GRID_MARGIN * 2 + cell_stride * self.length - CELL_MARGIN
-        height = GRID_MARGIN * 2 + cell_stride * 1 - CELL_MARGIN
-
-        image = ImageW.new("RGB", (width, height), BACKGROUND_COLOR)
-        draw = ImageDraw.Draw(image)
-
-        for row in range(1):
-            y = GRID_MARGIN + row * cell_stride
-
-            for col in range(self.length):
-                x = GRID_MARGIN + col * cell_stride
-
-                if word[col] == " ":
-                    cell_color = CELL_COLORS[-1]
-                else:
-                    cell_color = CELL_COLORS[2]
-                letter = word[col]
-
-                draw.rectangle(
-                    [x, y, x + CELL_SIZE, y + CELL_SIZE], fill=cell_color, outline=None
-                )
-
-                text_bbox = draw.textbbox((0, 0), letter, font=self._font)
-                text_width = text_bbox[2] - text_bbox[0]
-                text_height = text_bbox[3] - text_bbox[1]
-
-                letter_x = x + (CELL_SIZE - text_width) // 2 + 2.5
-                letter_y = y + (CELL_SIZE - text_height) // 2 + 1
-
-                draw.text((letter_x, letter_y), letter, fill=TEXT_COLOR, font=self._font)
-
-        with BytesIO() as output:
-            image.save(output, format="PNG")
-            return output.getvalue()
-
-    async def is_guessed(self, word: str) -> bool:
-        word = word.upper()
-        if word in self.history_words:
-            logger.info(f"{word}这个单词已经猜过了。")
-            return True
-        else:
-            self.history_words.append(word)
-            logger.info(f"is_guessed():历史猜测的单词表更新为{self.history_words}")
-            return False
-
-    async def guess(self, word: str) -> bytes:
-        word = word.upper()
-        self.guesses.append(word)
-
-        for i in range(len(word)):
-            # 比如，历史字母表为["a","r","r","r"]（有3个r），此时用户输入refer（有2个r），历史字母表就不会再添加r了
-            # 而如果，历史字母表为["a","r"]（有1个r），此时用户输入refer（有2个r），历史字母表也会变成2个r
-            if word.count(word[i]) > self.history_letters.count(word[i]):
-                self.history_letters.append(word[i])
-
-        logger.info(f"guess():历史猜测的字母表更新为{self.history_letters}。")
-
-        feedback = [0] * self.length
-        answer_char_counts: dict[str, int] = {}
-        
-        for i in range(self.length):
-            if word[i] == self.answer[i]:
-                feedback[i] = 2
-            else:
-                answer_char_counts[self.answer[i]] = answer_char_counts.get(self.answer[i], 0) + 1
-        
-        for i in range(self.length):
-            if feedback[i] != 2:
-                char = word[i]
-                if char in answer_char_counts and answer_char_counts[char] > 0:
-                    feedback[i] = 1
-                    answer_char_counts[char] -= 1
-        
-        self.feedbacks.append(feedback)
-        result = await self.gen_image()
-
-        return result
-    
-    async def hint(self):   # 原理和guess()相同，但本函数无需传参
-        tem = 0
-        for i in range(len(self.answer)):
-            if self.answer[i] in self.history_letters:
-                tem += 1
-        if not tem >= 1:
-            logger.info("用户还未猜出任何字母。")
-            return False
-
-        else:
-            # 组建“提示”的单词，未猜出的字母用空格代替
-            hint_word = ""
-            tem1 = self.history_letters.copy()  # 这里使用copy()是因为：在 Python 中，当你执行 tem1 = self.history_letters 时，tem1 并没有创建一个新的独立对象，而是指向了与 self.history_letters 相同的对象（即它们共享同一块内存地址）。此时，如果 self.history_letters 是可变对象（如列表、字典、集合等），修改 tem1 的内容会导致 self.history_letters 同步变化，因为二者本质上是同一个对象的不同引用。
-            for i in range(len(self.answer)):
-                if self.answer[i] in tem1:
-                    hint_word = hint_word + self.answer[i]
-                    tem1.remove(self.answer[i])  # 举个例子，这是为了避免出现这样一种情况：历史字母表只有一个“r”字母，但提示的单词却给出了更多“r”
-                else:
-                    hint_word = hint_word + " "
-            hint_word = hint_word.upper()
-            
-            # 将组建的“提示”单词生成图片
-            result = await self.gen_image_hint(hint_word)
-
-            return result
-    
-    @property
-    def is_game_over(self):
-        if not self.guesses:
-            return False
-        return len(self.guesses) >= self.max_attempts
-
-    @property
-    def is_won(self):
-        return self.guesses and self.guesses[-1].upper() == self.answer
+from .game import Game, WORD, compile_patterns, load_words, render
 
 
-@register(
-    "astrbot_plugin_wordle_2_cmd",
-    "Raven95676, whzc",
-    "Wordle游戏（响应指令内容版），支持指定位数",
-    "2.2.2",
-    "https://github.com/whzcc/astrbot_plugin_wordle_2_cmd",
-)
+CLAIM = "whzc.wordle.handled"
 
-class PluginWordle(Star):
+_active = None
+
+
+class CommandEnabled(filter.CustomFilter):
+    def filter(self, event, cfg):
+        return _active is not None and bool(_active.settings.get("enable_command", True))
+
+
+class ListenerEnabled(filter.CustomFilter):
+    def filter(self, event, cfg):
+        return _active is not None and _active._should_listen(event)
+
+
+class Wordle(Star):
     def __init__(self, context: Context, config: dict):
-        super().__init__(context)
-        self.game_sessions: dict[str, WordleGame] = {}
-        # 加载配置文件
-        self.config = config
-        
-        # 自定义拼写检查
-        self.custom_word_list = self.config.get("custom_word_list", "").split(";")
+        super().__init__(context, config)
+        global _active
+        self.settings = config
+        _active = self
+        self.sessions = {}
+        self.words = {}
+        self.lock = asyncio.Lock()
+        self.speller = None
+        self.patterns = ()
+        self.root = Path(__file__).parent
+        self.ttl = 4 * 3600
 
-    @staticmethod
-    async def get_answer(length):
-        '''从词表文件中选择一个词作为一道题的答案，返回值还包括了单词释义，以及词表文件中长度相同的所有其他词（用于拼写检查）'''
+    async def initialize(self):
+        self.words = await asyncio.to_thread(load_words, self.root / "wordlist")
+        self.speller = await asyncio.to_thread(SpellChecker)
         try:
-            wordlist_path = os.path.join(
-                os.path.dirname(os.path.abspath(__file__)), "wordlist"
-            )
-            if not os.path.exists(wordlist_path):
-                logger.error("词表文件不存在")
-                return None
+            self.patterns = compile_patterns(str(self.settings.get("custom_word_list", "")))
+        except Exception:
+            self.logger.warning("Wordle: invalid custom regex; custom patterns disabled.")
+        self.logger.info("Wordle: loaded %s words", sum(map(len, self.words.values())))
 
-            # 获取单词文件
-            word_file_list = os.listdir(wordlist_path)
-            word_dict = {}
-            # 遍历单词表，并用字典接收内容
-            for word_file in word_file_list:
-                with open(os.path.join(wordlist_path,word_file),"r",encoding="utf-8") as f:
-                    word_dict.update(json.load(f)) 
-                    # 只保留长度为length的单词
-                    for word in list(word_dict.keys()):
-                        if len(word) != length:
-                            del word_dict[word]
-            # 随机选一个单词
-            word = random.choice(list(word_dict.keys()))
-            explanation = word_dict[word]["中释"]
-            logger.info(f"选择了{word}单词，长度{length}，释义为{explanation}")
-            return {"answer":word.upper(),"word_dict":word_dict,"explanation":explanation}
+    def _prune(self):
+        now = time.monotonic()
+        for key, (_, touched) in list(self.sessions.items()):
+            if now - touched > self.ttl:
+                self.sessions.pop(key, None)
+
+    async def _play(self, event: AstrMessageEvent, action: str):
+        session = event.unified_msg_origin
+        action = action.strip()
+        async with self.lock:
+            self._prune()
+            entry = self.sessions.get(session)
+            game = entry[0] if entry else None
+            if action in ("结束", "停止"):
+                if not game:
+                    return "游戏尚未开始。", None
+                self.sessions.pop(session, None)
+                return f"游戏结束，答案：{game.answer} · {game.definition}", None
+            if action in ("提示", "hint"):
+                if not game:
+                    return "游戏尚未开始。", None
+                self.sessions[session] = (game, time.monotonic())
+                return "提示：" + game.hint(), None
+            if action in ("", "开始") or action.isascii() and action.isdigit() or action.startswith("开始 "):
+                arg = action.removeprefix("开始").strip()
+                size = int(arg) if arg.isascii() and arg.isdigit() and len(arg) <= 2 else 5 if not arg else 0
+                if size not in self.words:
+                    return "该长度暂无词库，支持：" + "、".join(map(str, sorted(self.words))), None
+                if game:
+                    return "当前已有游戏，请先结束后再开始。", None
+                if len(self.sessions) >= 256:
+                    return "当前游戏过多，请稍后重试。", None
+                word = random.choice(list(self.words[size]))
+                game = Game(word, self.words[size][word])
+                self.sessions[session] = (game, time.monotonic())
+                return f"开始 {size} 字母 Wordle！共 {game.attempts} 次机会。直接发送英文单词猜测。", None
+            if not game:
+                return "游戏尚未开始，请输入 /猜单词。", None
+            word = action.upper()
+            if not WORD.fullmatch(word) or len(word) != len(game.answer):
+                return f"请输入 {len(game.answer)} 个英文字母。", None
+            if word in game.guesses:
+                return "这个单词已经猜过了！", None
+            allowed = (word in self.words.get(len(word), {}) or
+                       any(pattern.fullmatch(word) for pattern in self.patterns) or
+                       (self.speller is not None and word.lower() in self.speller))
+            if not allowed:
+                return "未在词库中找到这个单词，请检查拼写。", None
+            game.guess(word)
+            text = f"剩余 {game.attempts - len(game.guesses)} 次机会。"
+            if game.won:
+                text = f"恭喜猜中！{game.answer} · {game.definition}"
+            elif game.done:
+                text = f"机会用尽，答案：{game.answer} · {game.definition}"
+            if game.done:
+                self.sessions.pop(session, None)
+            else:
+                self.sessions[session] = (game, time.monotonic())
+            # Snapshot under the lock, render outside it.
+            snapshot = Game(game.answer, game.definition, list(game.guesses), set(game.hints))
+        return text, await asyncio.to_thread(render, snapshot, self.root / "MinecraftAE.ttf")
+
+    def _claim(self, event):
+        if event.get_extra(CLAIM):
+            return False
+        event.set_extra(CLAIM, True)
+        event.stop_event()
+        return True
+
+    async def _reply(self, event, action):
+        if not self._claim(event):
+            return
+        try:
+            message, picture = await self._play(event, action)
+            yield event.chain_result([Plain(message), Image.fromBytes(picture)]) if picture else event.plain_result(message)
+        except Exception as exc:
+            self.logger.error("Wordle: game failure (%s)", type(exc).__name__)
+            yield event.plain_result("Wordle 暂时无法处理，管理员可查看日志。")
+
+    @filter.custom_filter(CommandEnabled)
+    @filter.command("猜单词")
+    async def wordle(self, event: AstrMessageEvent, action: GreedyStr):
+        if not self.settings.get("enable_command", True):
+            return
+        async for result in self._reply(event, action):
+            yield result
+
+    @filter.llm_tool(name="whzc_wordle_game")
+    async def wordle_tool(self, event: AstrMessageEvent, action: str) -> str:
+        """在用户明确要求时操作当前会话的 Wordle 游戏。不得代替用户猜词、开始或结束，除非用户明确要求。不泄漏游戏答案。
         
-        except Exception as e:
-            logger.error(f"加载词表失败: {e!s}")
-            return None
-        pass
+        Args:
+            action(string): 开始、开始 6、提示、结束，或用户明确输入的英文猜测单词
+        """
+        if not self.settings.get("enable_llm_tool", True):
+            return "Wordle AI 工具已关闭。"
+        if event.get_extra(CLAIM):
+            return "本条消息已由 Wordle 处理，请勿重复操作。"
+        if not isinstance(action, str) or len(action) > 80:
+            return "无效 Wordle 操作。"
+        action = action.strip()
+        if action not in ("开始", "提示", "结束") and not action.startswith("开始 ") and not WORD.fullmatch(action):
+            return "无效 Wordle 操作，请使用开始、开始加词长、提示、结束或猜词。"
+        event.set_extra(CLAIM, True)
+        try:
+            message, picture = await self._play(event, action)
+            if picture:
+                try:
+                    await event.send(MessageChain(chain=[Image.fromBytes(picture)]))
+                except Exception as exc:
+                    self.logger.warning("Wordle: image send unavailable (%s)", type(exc).__name__)
+            return message
+        except Exception as exc:
+            self.logger.error("Wordle: tool failure (%s)", type(exc).__name__)
+            return "Wordle 操作失败，管理员可查看日志。"
 
-    @command("猜单词")
-    async def wordle(self, event: AstrMessageEvent):
-        msg = event.get_message_str()
-        if "结束" in msg:
-            """结束游戏"""
-            session_id = event.unified_msg_origin
-            if session_id not in self.game_sessions:
-                yield event.plain_result("游戏还没开始，输入“/猜单词 开始”来开始游戏吧！")
-                return
-            if session_id in self.game_sessions:
-                game = self.game_sessions[session_id]
-                yield event.plain_result(f"猜单词已结束，正确答案是{game.answer}，含义为“{game.explanation}”。")
-                del self.game_sessions[session_id]
-        elif "提示" in msg:
-            """获取提示"""
-            session_id = event.unified_msg_origin
-            if session_id not in self.game_sessions:
-                yield event.plain_result("游戏还没开始，输入“/猜单词 开始”来开始游戏吧！")
-                return
-            game = self.game_sessions[session_id]
+    async def terminate(self):
+        global _active
+        if _active is self:
+            _active = None
+        self.sessions.clear()
 
-            image_result_hint = await game.hint()
-            if image_result_hint:  # 当用户曾猜过正确的字母时，给出图片形式的提示
-                
-                # 保证兼容性（来自原作者），将png转为jpg
-                tem_id = session_id.replace(":","") # 删掉文件系统不兼容的符号
-                img_path_png = os.path.join(
-                    os.path.dirname(os.path.abspath(__file__)),
-                    f"{tem_id}_{len(game.guesses)}_wordle_hint.png",
-                )
-                img_path_jpg = os.path.join(
-                    os.path.dirname(os.path.abspath(__file__)),
-                    f"{tem_id}_{len(game.guesses)}_wordle_hint.jpg",
-                )
+    def _should_listen(self, event):
+        text = event.get_message_str().strip()
+        if not text or text.startswith("/") or event.get_extra(CLAIM):
+            return False
+        if self.settings.get("enable_event_listener", False):
+            if text in ("猜单词提示", "猜单词结束"):
+                return True
+            if (not event.is_at_or_wake_command or not self.settings.get("enable_command", True)) and (text == "猜单词" or text.startswith("猜单词 ")):
+                return True
+        entry = self.sessions.get(event.unified_msg_origin)
+        return bool(entry and time.monotonic() - entry[1] <= self.ttl
+                    and WORD.fullmatch(text) and len(text) == len(entry[0].answer)
+                    and (not self.settings.get("require_wake_for_guess", False) or event.is_at_or_wake_command))
 
-                with open(img_path_png, "wb") as f:
-                    f.write(image_result_hint)
-
-                im = ImageW.open(img_path_png)
-                im = im.convert('RGB')
-                im.save(img_path_jpg, quality=95)
-
-                chain = [
-                    Image.fromFileSystem(img_path_jpg),
-                    Plain("这是你已经猜出的字母。")
-                ]
-                yield event.chain_result(chain)
-
-                os.remove(img_path_png)
-                os.remove(img_path_jpg)
-
-            else:   # 当用户一个字母都没有猜出来过时，给出文本形式的提示
-                i = random.randint(0,len(game.answer)-1)
-                hint = f"提示：第{i+1}个字母是 {game.answer[i]}。"
-                yield event.plain_result(hint)
-        else:
-            """开始Wordle游戏"""
-            session_id = event.unified_msg_origin
-            if session_id in self.game_sessions:
-                del self.game_sessions[session_id]
-            try:
-                length = int(msg.strip("猜单词"))
-            except:
-                length = 5
-            temp = await self.get_answer(length)
-            if not temp:
-                # 如果未能生成一个答案
-                random_text = random.choice([
-                    f"{length}个字母长度的单词，我找不到啊……",
-                    f"{length}个字母的单词好像有点稀有哦，换一个吧！",
-                    "没找到这么长的单词，换一个吧！"
-                ])
-                yield event.plain_result(random_text)
+    @filter.custom_filter(ListenerEnabled)
+    @filter.event_message_type(filter.EventMessageType.ALL)
+    async def message(self, event: AstrMessageEvent):
+        text = event.get_message_str().strip()
+        if not text or text.startswith("/") or event.get_extra(CLAIM):
+            return
+        if self.settings.get("enable_event_listener", False):
+            # Avoid handling the same normalized wake command twice.
+            if text == "猜单词提示":
+                action = "提示"
+            elif text == "猜单词结束":
+                action = "结束"
+            elif (not event.is_at_or_wake_command or not self.settings.get("enable_command", True)) and (text == "猜单词" or text.startswith("猜单词 ")):
+                action = text.removeprefix("猜单词").strip()
             else:
-                answer = temp["answer"]
-                word_dict = temp["word_dict"]
-                explanation = temp["explanation"]
-                game = WordleGame(answer,word_dict,explanation)
-                self.game_sessions[session_id] = game
-                logger.debug(f"答案是：{answer}")
-                random_text = random.choice([
-                        f"游戏开始！请输入长度为{length}的单词。",
-                        f"游戏开始了！请输入长度为{length}的单词。",
-                        f"游戏开始了！请输入长度为{length}的单词。"
-                    ])
-                yield event.plain_result(random_text)
-            pass
-
-    @event_message_type(EventMessageType.ALL)
-    async def on_message(self, event: AstrMessageEvent):
-        msg = event.get_message_str()
-        msg = msg.lower()
-        session_id = event.unified_msg_origin
-
-        if session_id in self.game_sessions and event.is_at_or_wake_command:
-            game = self.game_sessions[session_id]
-
-            if "猜单词" in msg:
+                action = None
+            if action is not None:
+                async for result in self._reply(event, action):
+                    yield result
                 return
-            
-            else:
-                length = game.length
-                spellcheck = SpellChecker()
-
-                if not msg.isalpha():
-                    random_text = random.choice([
-                    "你要输入英语才行啊😉！",
-                    "语言不正确哦，要输入英语单词。",
-                    "Try in English💬!", 
-                ])
-                    random_text = random_text + "\n输入“/猜单词 结束”就可以结束游戏，输入“/猜单词 提示”可以获得提示。"
-                    yield event.plain_result(random_text)
-                    return
-                
-                if not len(msg) == length:
-                    random_text = random.choice([
-                    f"你要输入{length}字母的英语单词才行啊😉！",
-                    f"不太对哦，要输入{length}个字母的英语单词🔡。",
-                    f"Traceback (most recent call last):\n  File \"\<wordle\>\", line 114, in \<module\>\nSpellError: I need {length}-letter English words! :(",
-                    f"需要{length}个字母长的英语单词～🔡", 
-                    f"输入有问题！请输入{length}个字母长的英语单词。",
-                    f"回答错误❌！应该是有{length}个字母的英语单词。",
-                    f"戳啦🌀！请输入{length}个字母的英语单词。"
-
-                ])
-                    random_text = random_text + "\n输入“/猜单词 结束”就可以结束游戏，输入“/猜单词 提示”可以获得提示。"
-                    yield event.plain_result(random_text)
-                    return   
-                    
-                if not ( msg in list(game.word_dict.keys())   # 在词表中是否找到用户的输入
-                    or spellcheck.known((msg,)) # 在拼写检查库中是否找到用户的输入
-                    or re_spell_check(msg,self.custom_word_list)):
-                    random_text = random.choice([
-                    "拼写错误😉！",
-                    "拼错了哦，试试重新拼一下单词吧！",
-                    "单词拼写不正确！",
-                    "拼写有误🌀，再试一次吧！",
-                    "（你确定这个单词存在吗😲？）",
-                    "拼写错误，请检查拼写！",
-                    ])
-                    random_text = random_text + "\n输入“/猜单词 结束”就可以结束游戏，输入“/猜单词 提示”可以获得提示。"
-                    yield event.plain_result(random_text)
-                    return
-            
-            if not await game.is_guessed(msg):
-                image_result = await game.guess(msg)
-            else:
-                yield event.plain_result("这个单词已经猜过了！")
+        entry = self.sessions.get(event.unified_msg_origin)
+        if entry and time.monotonic() - entry[1] <= self.ttl and WORD.fullmatch(text) and len(text) == len(entry[0].answer):
+            if self.settings.get("require_wake_for_guess", False) and not event.is_at_or_wake_command:
                 return
-
-            if game.is_won:
-                sender_info = event.get_sender_name() if event.get_sender_name() else event.get_sender_id()
-                random_text = random.choice([
-                    "恭喜你猜对了😉！",
-                    "Cool🎉！",
-                    "答案正确✅！"
-                    "太棒了🎉！", 
-                    "猜中啦🎯！",  
-                    "冠军🥇！", 
-                    "天才🌟！", 
-                    "胜利🏆！", 
-                    "满分💯！", 
-                    "王者👑！", 
-                    "绝了🤩！"
-                ])
-                if random.randint(1,22) == 1:
-                    random_text = "🔠🥳语言神，启动🔠🥳！"
-                game_status = f"{random_text}“{game.answer}”的意思是“{game.explanation}”。"
-                del self.game_sessions[session_id]
-            elif game.is_game_over:
-                game_status = f"没有人猜出答案啊Σ(°△°|||)︴\n正确答案是“{game.answer}”，意思是“{game.explanation}”。"
-                del self.game_sessions[session_id]
-            else:
-                game_status = f"已猜测 {len(game.guesses)}/{game.max_attempts} 次。"
-                logger.info(f"已猜测 {len(game.guesses)}/{game.max_attempts} 次。")
-            
-            # 生成图片
-            # 保证兼容性（从原作者那偷的），将png转为jpg
-            tem_id = session_id.replace(":","") # 删掉文件系统不兼容的符号
-            img_path_png = os.path.join(
-                os.path.dirname(os.path.abspath(__file__)),
-                f"{tem_id}_{len(game.guesses)}_wordle.png",
-            )
-            img_path_jpg = os.path.join(
-                os.path.dirname(os.path.abspath(__file__)),
-                f"{tem_id}_{len(game.guesses)}_wordle.jpg",
-            )
-
-            with open(img_path_png, "wb") as f:
-                f.write(image_result)
-
-            im = ImageW.open(img_path_png)
-            im = im.convert('RGB')
-            im.save(img_path_jpg, quality=95)
-            chain = [
-                Image.fromFileSystem(img_path_jpg),
-                Plain(game_status),
-            ]
-
-            yield event.chain_result(chain)
-
-            os.remove(img_path_png)
-            os.remove(img_path_jpg)
+            async for result in self._reply(event, text):
+                yield result
