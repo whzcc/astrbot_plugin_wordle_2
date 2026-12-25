@@ -53,3 +53,16 @@ class FrameworkTest(IsolatedAsyncioTestCase):
         self.assertIn("关闭", await plugin.wordle_tool(Event("猜单词"), "开始"))
         plugin.settings["enable_command"] = False
         self.assertFalse(m.CommandEnabled().filter(Event("猜单词", True), {}))
+
+    async def test_tool_success_and_dedup(self):
+        plugin=m.Wordle(None,{})
+        self.addAsyncCleanup(plugin.terminate)
+        plugin.words={5:{"APPLE":"苹果"}}
+        event=Event("开始")
+        self.assertIn("开始",await plugin.wordle_tool(event,"开始"))
+        self.assertIn("重复",await plugin.wordle_tool(event,"开始"))
+        event=Event("猜苹果")
+        self.assertIn("恭喜猜中",await plugin.wordle_tool(event,"APPLE"))
+        self.assertEqual(event.send.await_count,1)
+        self.assertFalse(plugin.sessions)
+        self.assertIn("无效",await plugin.wordle_tool(Event("无效"),"不知道"))
