@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from io import BytesIO
 from PIL import Image
-from game import Game, feedback, render, load_words, compile_patterns
+from game import Game, feedback, render, load_words, compile_patterns, pattern_matches
 
 class GameTest(unittest.TestCase):
     def test_repeated_letter(self):
@@ -38,3 +38,15 @@ class GameTest(unittest.TestCase):
         g=Game("APPLE","苹果")
         g.guess("PEACH")
         self.assertEqual(Image.open(BytesIO(render(g,Path("nonexistent.ttf")))).format,"JPEG")
+
+    def test_original_long_words(self):
+        words=load_words(Path("wordlist"))
+        self.assertIn(45,words)
+        word=next(iter(words[45]))
+        g=Game(word,words[45][word])
+        g.guess(word)
+        with Image.open(BytesIO(render(g,Path("nonexistent.ttf")))) as im:
+            self.assertLessEqual(max(im.size),4096)
+            im.verify()
+    def test_regex_timeout(self):
+        self.assertFalse(pattern_matches(compile_patterns("(a|aa)+b"),"a"*64))

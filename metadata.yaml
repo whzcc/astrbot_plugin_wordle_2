@@ -1,9 +1,9 @@
-name: astrbot_plugin_wordle_2_cmd
+name: astrbot_plugin_wordle_2
 author: "Raven95676, whzc"
 display_name: Wordle 猜单词
 desc: 支持指令与消息触发、指定词长、拼写检查、自定义词库、释义和提示的 Wordle 游戏。
 version: "3.0.0"
-repo: https://github.com/whzcc/astrbot_plugin_wordle_2_cmd
+repo: https://github.com/whzcc/astrbot_plugin_wordle_2
 astrbot_version: ">=4.30.5,<5"
 category: game
 tags: [Wordle, 游戏, 英语, 单词]

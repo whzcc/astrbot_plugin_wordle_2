@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import random
 import re
+import regex
 from collections import Counter
 from dataclasses import dataclass, field
 from io import BytesIO
@@ -11,7 +12,9 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-WORD = re.compile(r"[a-zA-Z]{3,12}\Z")
+MIN_WORD_LENGTH = 2
+MAX_WORD_LENGTH = 64
+WORD = re.compile(rf"[a-zA-Z]{{{MIN_WORD_LENGTH},{MAX_WORD_LENGTH}}}\Z")
 
 
 def feedback(answer: str, guess: str) -> tuple[int, ...]:
@@ -52,8 +55,18 @@ def compile_patterns(text: str):
     for value in text.split(";"):
         value = value.strip()
         if value:
-            patterns.append(re.compile(value, re.I))
+            patterns.append(regex.compile(value, regex.I))
     return tuple(patterns)
+
+
+def pattern_matches(patterns, word):
+    for pattern in patterns:
+        try:
+            if pattern.fullmatch(word, timeout=0.02):
+                return True
+        except TimeoutError:
+            continue
+    return False
 
 
 @dataclass
@@ -91,13 +104,14 @@ class Game:
 
 
 def render(game: Game, font_path: Path) -> bytes:
-    n, rows, cell, margin = len(game.answer), game.attempts, 56, 22
+    n, rows, margin = len(game.answer), game.attempts, 22
+    cell = max(24, min(56, 1440 // max(n, rows)))
     image = Image.new("RGB", (n * cell + margin * 2, rows * cell + margin * 2), "#f5f5f0")
     draw = ImageDraw.Draw(image)
     try:
-        font = ImageFont.truetype(str(font_path), 34)
+        font = ImageFont.truetype(str(font_path), int(cell * 0.60))
     except OSError:
-        font = ImageFont.load_default(size=32)
+        font = ImageFont.load_default(size=int(cell * 0.58))
     for row in range(rows):
         guess = game.guesses[row] if row < len(game.guesses) else ""
         marks = feedback(game.answer, guess) if guess else []

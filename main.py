@@ -11,7 +11,7 @@ from astrbot.api.star import Context, Star
 from astrbot.core.star.filter.command import GreedyStr
 from spellchecker import SpellChecker
 
-from .game import Game, WORD, compile_patterns, load_words, render
+from .game import Game, WORD, compile_patterns, load_words, pattern_matches, render
 
 
 CLAIM = "whzc.wordle.handled"
@@ -38,6 +38,7 @@ class Wordle(Star):
         self.sessions = {}
         self.words = {}
         self.lock = asyncio.Lock()
+        self.render_slots = asyncio.Semaphore(3)
         self.speller = None
         self.patterns = ()
         self.root = Path(__file__).parent
@@ -96,7 +97,7 @@ class Wordle(Star):
             if word in game.guesses:
                 return "这个单词已经猜过了！", None
             allowed = (word in self.words.get(len(word), {}) or
-                       any(pattern.fullmatch(word) for pattern in self.patterns) or
+                       pattern_matches(self.patterns, word) or
                        (self.speller is not None and word.lower() in self.speller))
             if not allowed:
                 return "未在词库中找到这个单词，请检查拼写。", None
@@ -112,7 +113,12 @@ class Wordle(Star):
                 self.sessions[session] = (game, time.monotonic())
             # Snapshot under the lock, render outside it.
             snapshot = Game(game.answer, game.definition, list(game.guesses), set(game.hints))
-        return text, await asyncio.to_thread(render, snapshot, self.root / "MinecraftAE.ttf")
+        async with self.render_slots:
+            try:
+                return text, await asyncio.to_thread(render, snapshot, self.root / "MinecraftAE.ttf")
+            except Exception as exc:
+                self.logger.warning("Wordle board render failed (%s)", type(exc).__name__)
+                return text + "\n棋盘暂时无法生成。", None
 
     def _claim(self, event):
         if event.get_extra(CLAIM):
@@ -185,7 +191,7 @@ class Wordle(Star):
                 return True
         entry = self.sessions.get(event.unified_msg_origin)
         return bool(entry and time.monotonic() - entry[1] <= self.ttl
-                    and WORD.fullmatch(text) and len(text) == len(entry[0].answer)
+                    and WORD.fullmatch(text) and (len(text) == len(entry[0].answer) or event.is_at_or_wake_command)
                     and (not self.settings.get("require_wake_for_guess", False) or event.is_at_or_wake_command))
 
     @filter.custom_filter(ListenerEnabled)
@@ -209,7 +215,7 @@ class Wordle(Star):
                     yield result
                 return
         entry = self.sessions.get(event.unified_msg_origin)
-        if entry and time.monotonic() - entry[1] <= self.ttl and WORD.fullmatch(text) and len(text) == len(entry[0].answer):
+        if entry and time.monotonic() - entry[1] <= self.ttl and WORD.fullmatch(text) and (len(text) == len(entry[0].answer) or event.is_at_or_wake_command):
             if self.settings.get("require_wake_for_guess", False) and not event.is_at_or_wake_command:
                 return
             async for result in self._reply(event, text):

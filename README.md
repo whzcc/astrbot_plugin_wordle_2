@@ -1,6 +1,6 @@
 # Wordle 猜单词 3.0
 
-统一指令版和消息版，保留市场 ID `Raven95676, whzc/astrbot_plugin_wordle_2_cmd`。
+统一指令版和消息版，正式版使用统一插件 ID `astrbot_plugin_wordle_2`。
 面向 AstrBot 4.30.5（版本声明 >=4.30.5,<5；其他版本及平台仍需验证）。
 
 - `/猜单词` 或 `/猜单词 开始 6`：开始游戏（默认 5 字母）。
@@ -11,8 +11,8 @@
 - 自定义词库位于 wordlist/，JSON 文件格式保留原有词条及“中释”；额外拼写规则使用分号分隔的完整匹配正则。
 - 游戏按 AstrBot 会话隔离，4 小时无操作自动过期。不会记录答案到日志。
 
-旧消息版请先停用/卸载后安装本仓库，复制自定义词表及配置，运行中游戏不会迁移。
+旧消息版和旧指令版均需先备份配置及自定义词表，停用旧插件，再安装统一版并在管理面板重新填写配置；变更插件 ID 后设置不会自动继承，运行中游戏不会迁移。QA 分支仅用于测试，勿用于生产。
 
 来源：[原始 Wordle 插件](https://github.com/Raven95676/astrbot_plugin_wordle)，词表来自 [nonebot-plugin-wordle](https://github.com/noneplugin/nonebot-plugin-wordle)。保留原项目 AGPL-3.0 许可与贡献者署名。
 
-依赖在 requirements.txt 声明，不运行时安装。图片使用内存字节发送，不创建临时文件；如无原字体，使用 Pillow 内置字体。保留已有字体资源；如果字体文件不存在，将自动使用 Pillow 内置字体。
+依赖在 requirements.txt 声明，不运行时安装。图片使用内存字节发送，不创建临时文件；如无原字体，使用 Pillow 内置字体。保留已有字体资源。
