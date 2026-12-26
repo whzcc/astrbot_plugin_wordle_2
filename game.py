@@ -19,13 +19,17 @@ WORD = re.compile(rf"[a-zA-Z]{{{MIN_WORD_LENGTH},{MAX_WORD_LENGTH}}}\Z")
 
 def requested_length(text: str) -> int | None:
     """Recognize explicit numeric or common Chinese word lengths in user text."""
-    numbers = r"[0-9]{1,3}|[一二两三四五六七八九十]"
+    numbers = r"[0-9]{1,3}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九]"
     matches = re.findall(rf"(?<![0-9])({numbers})\s*(?:个|位)?\s*(?:字母|[- ]?letters?\b)|(?:词长|长度)\s*(?:为|是|[：:=])?\s*({numbers})(?![0-9])", text, re.I)
     values = set()
     chinese = dict(zip("一二两三四五六七八九十", (1,2,2,3,4,5,6,7,8,9,10)))
     for a, b in matches:
         value = a or b
-        values.add(int(value) if value.isascii() and value.isdigit() else chinese[value])
+        if "十" in value:
+            tens, ones = value.split("十")
+            values.add(chinese.get(tens, 1) * 10 + chinese.get(ones, 0))
+        else:
+            values.add(int(value) if value.isascii() and value.isdigit() else chinese[value])
     return values.pop() if len(values) == 1 else None
 
 

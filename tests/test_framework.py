@@ -59,9 +59,10 @@ class FrameworkTest(IsolatedAsyncioTestCase):
         self.addAsyncCleanup(plugin.terminate)
         plugin.words={5:{"APPLE":"苹果"}}
         event=Event("开始")
-        self.assertIn("开始",await plugin.wordle_tool(event,"开始"))
-        self.assertIn("重复",await plugin.wordle_tool(event,"开始"))
-        event=Event("猜苹果")
+        first = await plugin.wordle_tool(event,"开始")
+        self.assertIn("开始",first)
+        self.assertEqual(first,await plugin.wordle_tool(event,"开始"))
+        event=Event("我猜 APPLE")
         self.assertIn("恭喜猜中",await plugin.wordle_tool(event,"APPLE"))
         self.assertEqual(event.send.await_count,1)
         self.assertFalse(plugin.sessions)
@@ -108,3 +109,59 @@ class FrameworkTest(IsolatedAsyncioTestCase):
         await plugin.host_context(Event("提示"),req)
         self.assertNotIn("SALVE",req.system_prompt)
         self.assertIn("SALVE",await plugin.wordle_tool(Event("告诉我答案"),"end"))
+
+    async def test_atomic_switch_and_legacy_sequence(self):
+        plugin=m.Wordle(None,{})
+        self.addAsyncCleanup(plugin.terminate)
+        plugin.words={5:{"APPLE":"苹果"},3:{"CAT":"猫","DOG":"狗"}}
+        await plugin.wordle_tool(Event("开始"),"start")
+        event=Event("算了，开一局3单词的")
+        self.assertIn("保留",await plugin.wordle_tool(event,"end"))
+        first=await plugin.wordle_tool(event,"start",3)
+        self.assertIn("开始 3 字母",first)
+        self.assertNotIn("APPLE",first)
+        self.assertEqual(first,await plugin.wordle_tool(event,"restart",3))
+        game=plugin.sessions[event.unified_msg_origin][0]
+        self.assertIn("暂无词库",await plugin.wordle_tool(Event("换成4字母"),"restart",4))
+        self.assertIn("未确认",await plugin.wordle_tool(Event("不要重开"),"restart"))
+        self.assertIs(game,plugin.sessions[event.unified_msg_origin][0])
+        await collect(plugin.wordle(Event("猜单词 重开",True),"重开"))
+        self.assertNotEqual(game.answer,plugin.sessions[event.unified_msg_origin][0].answer)
+        self.assertIn("开始 5 字母",(await collect(plugin.wordle(Event("重开 5"),"重开 5")))[0])
+
+    async def test_hint_kinds_and_duplicate_guesses(self):
+        import asyncio
+        plugin=m.Wordle(None,{})
+        self.addAsyncCleanup(plugin.terminate)
+        plugin.words={5:{"SALVE":"药膏","WATER":"水"}}
+        event=Event("重新开一局")
+        await plugin.wordle_tool(event,"restart")
+        game=plugin.sessions[event.unified_msg_origin][0]
+        for kind, label in (("meaning","含义线索"),("category","所属类别")):
+            self.assertIn(label,await plugin.wordle_tool(Event("提示"),"hint",hint_type=kind))
+        self.assertFalse(game.hints)
+        plugin.settings["llm_knows_answer"]=False
+        result=await plugin.wordle_tool(Event("提示"),"hint",hint_type="meaning")
+        self.assertIn("已关闭",result)
+        self.assertNotIn(game.answer,result)
+        event=Event("提示")
+        results=await asyncio.gather(*(plugin.wordle_tool(event,"hint") for _ in range(3)))
+        self.assertEqual(len(set(results)),1)
+        self.assertEqual(len(game.hints),1)
+        self.assertFalse(game.guesses)
+        event=Event("我猜 WATER 和 SALVE")
+        word=next(w for w in plugin.words[5] if w!=game.answer)
+        a,b=await asyncio.gather(*(plugin.wordle_tool(event,"guess",guess=word) for _ in range(2)))
+        self.assertEqual(a,b)
+        self.assertEqual(event.send.await_count,1)
+        self.assertIn("停止",await plugin.wordle_tool(event,"guess",guess=game.answer))
+        self.assertIn('"remaining": 5',await plugin.wordle_tool(event,"status"))
+        self.assertEqual(game.guesses,[word])
+
+    async def test_restart_intent_and_lengths(self):
+        for text in ("换个提示","不要换局","如果重开会怎样","告诉我类别","换一个线索"):
+            self.assertFalse(m.wants_restart(text),text)
+        for text in ("换成三个字母的","这局太难了，换一个简单点的四字母单词","不玩这个了，换个词","算了，重新开一局"):
+            self.assertTrue(m.wants_restart(text),text)
+        self.assertEqual(m.requested_length("换成十三个字母"),13)
+        self.assertEqual(m.requested_length("改为四十五字母"),45)
