@@ -66,3 +66,45 @@ class FrameworkTest(IsolatedAsyncioTestCase):
         self.assertEqual(event.send.await_count,1)
         self.assertFalse(plugin.sessions)
         self.assertIn("无效",await plugin.wordle_tool(Event("无效"),"不知道"))
+
+    async def test_user_length_fallback_and_structured_actions(self):
+        plugin=m.Wordle(None,{})
+        self.addAsyncCleanup(plugin.terminate)
+        plugin.words={3:{"CAT":"猫"},4:{"BIRD":"鸟"},5:{"SALVE":"药膏"}}
+        for text, size in (("我想玩一个3字母的猜单词游戏",3),("来个四个字母的 Wordle",4)):
+            event=Event(text,True)
+            result=await plugin.wordle_tool(event,"start")
+            self.assertIn(f"开始 {size} 字母",result)
+            self.assertIn('"host_only_answer"',result)
+            self.assertFalse(plugin._should_listen(Event("cat", True)))
+            await plugin.wordle_tool(Event("结束"),"end")
+        result=await plugin.wordle_tool(Event("开始 3 字母游戏"),"start",5)
+        self.assertIn("开始 3 字母",result)
+
+    async def test_host_state_salve_and_privacy_switch(self):
+        plugin=m.Wordle(None,{})
+        self.addAsyncCleanup(plugin.terminate)
+        plugin.words={5:{"SALVE":"药膏","WATER":"水"}}
+        from unittest.mock import patch
+        with patch.object(m.random,"choice",return_value="SALVE"):
+            result=await plugin.wordle_tool(Event("开始"),"start",5)
+        self.assertIn('"host_only_answer": "SALVE"',result)
+        self.assertIn('"host_only_definition": "药膏"',result)
+        status=await plugin.wordle_tool(Event("状态"),"status")
+        self.assertIn("SALVE",status)
+        self.assertNotIn("SALVE",await plugin.wordle_tool(Event("WATER"),"guess",guess="APPLE"))
+        res=await plugin.wordle_tool(Event("WATER",True),"guess",guess="WATER")
+        self.assertIn('"marks": [0, 2, 0, 1, 0]',res)
+        self.assertEqual(len(plugin.sessions["test:GroupMessage:1"][0].guesses),1)
+        req=types.SimpleNamespace(system_prompt="original")
+        await plugin.host_context(Event("提示",True),req)
+        self.assertIn("SALVE",req.system_prompt)
+        self.assertIn("original",req.system_prompt)
+        plugin.settings["llm_knows_answer"]=False
+        res=await plugin.wordle_tool(Event("提示"),"hint")
+        self.assertNotIn("SALVE",res)
+        self.assertNotIn("药膏",res)
+        req=types.SimpleNamespace(system_prompt="")
+        await plugin.host_context(Event("提示"),req)
+        self.assertNotIn("SALVE",req.system_prompt)
+        self.assertIn("SALVE",await plugin.wordle_tool(Event("告诉我答案"),"end"))

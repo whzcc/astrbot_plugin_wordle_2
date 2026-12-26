@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import random
 import time
 from pathlib import Path
@@ -11,7 +12,7 @@ from astrbot.api.star import Context, Star
 from astrbot.core.star.filter.command import GreedyStr
 from spellchecker import SpellChecker
 
-from .game import Game, WORD, compile_patterns, load_words, pattern_matches, render
+from .game import Game, WORD, compile_patterns, load_words, pattern_matches, render, requested_length
 
 
 CLAIM = "whzc.wordle.handled"
@@ -59,7 +60,7 @@ class Wordle(Star):
             if now - touched > self.ttl:
                 self.sessions.pop(key, None)
 
-    async def _play(self, event: AstrMessageEvent, action: str):
+    async def _play(self, event: AstrMessageEvent, action: str, llm_hosted=False):
         session = event.unified_msg_origin
         action = action.strip()
         async with self.lock:
@@ -86,7 +87,7 @@ class Wordle(Star):
                 if len(self.sessions) >= 256:
                     return "当前游戏过多，请稍后重试。", None
                 word = random.choice(list(self.words[size]))
-                game = Game(word, self.words[size][word])
+                game = Game(word, self.words[size][word], llm_hosted=llm_hosted)
                 self.sessions[session] = (game, time.monotonic())
                 return f"开始 {size} 字母 Wordle！共 {game.attempts} 次机会。直接发送英文单词猜测。", None
             if not game:
@@ -145,31 +146,96 @@ class Wordle(Star):
         async for result in self._reply(event, action):
             yield result
 
+    def _host_state(self, event):
+        self._prune()
+        entry = self.sessions.get(event.unified_msg_origin)
+        if not entry:
+            return {"active": False, "supported_lengths": sorted(self.words)}
+        return {"active": True, "supported_lengths": sorted(self.words),
+                **entry[0].host_state(self.settings.get("llm_knows_answer", True))}
+
+    HOST_RULES = ("你是 Wordle 主持人，工具状态是唯一事实依据。开始、猜词、提示、结束必须调用工具，"
+                  "不得替用户猜词或擅自操作。marks: 0=灰/不存在，1=黄/位置错误，2=绿/位置正确。"
+                  "仅用自己的自然语气简短转述结果，不复读棋盘、不要重复发送图片。"
+                  "host_only_answer 和 host_only_definition 仅供主持人：游戏中不得直接公布答案，"
+                  "语义提示必须与真实释义相符；未提供真实释义时只提供工具的字母提示，不得编造。"
+                  "用户明确索要答案时先结束游戏再公布。不得宣称不支持实际支持的词长。")
+
+    @filter.on_llm_request()
+    async def host_context(self, event, req):
+        if not self.settings.get("enable_llm_tool", True):
+            return
+        async with self.lock:
+            self._prune()
+            entry = self.sessions.get(event.unified_msg_origin)
+            if not entry or not entry[0].llm_hosted:
+                return
+            state = self._host_state(event)
+        req.system_prompt = (req.system_prompt or "") + "\n\n" + self.HOST_RULES + "\n当前真实游戏状态：" + json.dumps(state, ensure_ascii=False)
+
     @filter.llm_tool(name="whzc_wordle_game")
-    async def wordle_tool(self, event: AstrMessageEvent, action: str) -> str:
-        """在用户明确要求时操作当前会话的 Wordle 游戏。不得代替用户猜词、开始或结束，除非用户明确要求。不泄漏游戏答案。
-        
+    async def wordle_tool(self, event: AstrMessageEvent, action: str, length: int = 0, guess: str = "") -> str:
+        """主持真实 Wordle 游戏。用户明确开始游戏时必须调用 start；有指定词长时必须传 length（支持多种长度，不局限 5）。
+        用户输入猜测单词时调用 guess；询问线索调用 hint；询问状态调用 status；明确结束或索要答案调用 end。
+        不得自行猜词、模拟游戏或编造提示；根据工具真实状态自然简洁回复，游戏进行中不得泄露主持人答案。
+
         Args:
-            action(string): 开始、开始 6、提示、结束，或用户明确输入的英文猜测单词
+            action(string): start、guess、hint、status、end 之一
+            length(number): start 的词长，用户指定就必须填写，如 3、4、6；0 表示未指定，默认 5
+            guess(string): guess 时填写用户实际输入的英文单词；其他操作留空
         """
         if not self.settings.get("enable_llm_tool", True):
             return "Wordle AI 工具已关闭。"
-        if event.get_extra(CLAIM):
-            return "本条消息已由 Wordle 处理，请勿重复操作。"
         if not isinstance(action, str) or len(action) > 80:
             return "无效 Wordle 操作。"
         action = action.strip()
-        if action not in ("开始", "提示", "结束") and not action.startswith("开始 ") and not WORD.fullmatch(action):
-            return "无效 Wordle 操作，请使用开始、开始加词长、提示、结束或猜词。"
+        aliases = {"开始":"start", "提示":"hint", "结束":"end", "停止":"end", "状态":"status"}
+        if action.startswith("开始 "):
+            suffix = action[3:].strip()
+            if not suffix.isascii() or not suffix.isdigit() or len(suffix)>2:
+                return "无效词长。"
+            length, action = int(suffix), "start"
+        else:
+            action = aliases.get(action, action)
+        if action not in ("start","guess","hint","status","end") and WORD.fullmatch(action):
+            guess, action = action, "guess"
+        if action not in ("start","guess","hint","status","end"):
+            return "无效 Wordle 操作。"
+        if action == "status":
+            async with self.lock:
+                return self.HOST_RULES + "\n" + json.dumps(self._host_state(event), ensure_ascii=False)
+        if event.get_extra(CLAIM):
+            return "本条消息已由 Wordle 处理，请勿重复操作。"
+        hosted = True
+        if action == "start":
+            explicit = requested_length(event.get_message_str())
+            if explicit is not None:
+                length = explicit
+            if isinstance(length, bool) or not isinstance(length, (int, float)) or not 0 <= length <= 64 or int(length) != length:
+                return "无效词长，请选择支持的长度：" + "、".join(map(str, sorted(self.words)))
+            if explicit == 0:
+                return "无效词长。"
+            operation = "开始 " + str(int(length or 5))
+        elif action == "guess":
+            if not isinstance(guess, str) or not WORD.fullmatch(guess.strip()):
+                return "无效猜测，请提供用户实际输入的英文单词。"
+            raw = event.get_message_str().strip()
+            if WORD.fullmatch(raw) and raw.upper() != guess.strip().upper():
+                return "猜测必须与用户实际输入的单词一致。"
+            operation = guess.strip()
+        else:
+            operation = "提示" if action == "hint" else "结束"
         event.set_extra(CLAIM, True)
         try:
-            message, picture = await self._play(event, action)
+            message, picture = await self._play(event, operation, llm_hosted=hosted)
             if picture:
                 try:
                     await event.send(MessageChain(chain=[Image.fromBytes(picture)]))
                 except Exception as exc:
                     self.logger.warning("Wordle: image send unavailable (%s)", type(exc).__name__)
-            return message
+            async with self.lock:
+                state = self._host_state(event)
+            return self.HOST_RULES + "\n本次操作结果：" + message + "\n真实状态：" + json.dumps(state, ensure_ascii=False)
         except Exception as exc:
             self.logger.error("Wordle: tool failure (%s)", type(exc).__name__)
             return "Wordle 操作失败，管理员可查看日志。"
@@ -190,6 +256,8 @@ class Wordle(Star):
             if (not event.is_at_or_wake_command or not self.settings.get("enable_command", True)) and (text == "猜单词" or text.startswith("猜单词 ")):
                 return True
         entry = self.sessions.get(event.unified_msg_origin)
+        if entry and entry[0].llm_hosted and self.settings.get("enable_llm_tool", True) and event.is_at_or_wake_command:
+            return False
         return bool(entry and time.monotonic() - entry[1] <= self.ttl
                     and WORD.fullmatch(text) and (len(text) == len(entry[0].answer) or event.is_at_or_wake_command)
                     and (not self.settings.get("require_wake_for_guess", False) or event.is_at_or_wake_command))
@@ -215,6 +283,8 @@ class Wordle(Star):
                     yield result
                 return
         entry = self.sessions.get(event.unified_msg_origin)
+        if entry and entry[0].llm_hosted and self.settings.get("enable_llm_tool", True) and event.is_at_or_wake_command:
+            return
         if entry and time.monotonic() - entry[1] <= self.ttl and WORD.fullmatch(text) and (len(text) == len(entry[0].answer) or event.is_at_or_wake_command):
             if self.settings.get("require_wake_for_guess", False) and not event.is_at_or_wake_command:
                 return

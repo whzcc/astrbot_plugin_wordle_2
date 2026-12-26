@@ -23,5 +23,10 @@
     "type": "bool",
     "description": "启用普通关键词消息监听",
     "default": false
+  },
+  "llm_knows_answer": {
+    "type": "bool",
+    "description": "允许 AI 主持人知道真实答案和释义（可改善语义提示；工具日志及 ChatUI 思考链可能暴露答案）",
+    "default": true
   }
 }

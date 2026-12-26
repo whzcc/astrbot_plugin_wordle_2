@@ -17,6 +17,18 @@ MAX_WORD_LENGTH = 64
 WORD = re.compile(rf"[a-zA-Z]{{{MIN_WORD_LENGTH},{MAX_WORD_LENGTH}}}\Z")
 
 
+def requested_length(text: str) -> int | None:
+    """Recognize explicit numeric or common Chinese word lengths in user text."""
+    numbers = r"[0-9]{1,3}|[一二两三四五六七八九十]"
+    matches = re.findall(rf"(?<![0-9])({numbers})\s*(?:个|位)?\s*(?:字母|[- ]?letters?\b)|(?:词长|长度)\s*(?:为|是|[：:=])?\s*({numbers})(?![0-9])", text, re.I)
+    values = set()
+    chinese = dict(zip("一二两三四五六七八九十", (1,2,2,3,4,5,6,7,8,9,10)))
+    for a, b in matches:
+        value = a or b
+        values.add(int(value) if value.isascii() and value.isdigit() else chinese[value])
+    return values.pop() if len(values) == 1 else None
+
+
 def feedback(answer: str, guess: str) -> tuple[int, ...]:
     if len(answer) != len(guess):
         raise ValueError("length mismatch")
@@ -75,6 +87,7 @@ class Game:
     definition: str
     guesses: list[str] = field(default_factory=list)
     hints: set[int] = field(default_factory=set)
+    llm_hosted: bool = False
 
     @property
     def attempts(self): return len(self.answer) + 1
@@ -101,6 +114,15 @@ class Game:
             self.hints.add(random.choice(unknown))
             known |= self.hints
         return " ".join(c if i in known else "_" for i, c in enumerate(self.answer))
+
+    def host_state(self, reveal: bool = False) -> dict:
+        known = self.hints | {i for word in self.guesses for i, pair in enumerate(zip(self.answer, word)) if pair[0] == pair[1]}
+        state = {"length": len(self.answer), "remaining": self.attempts - len(self.guesses),
+                 "guesses": [{"word": word, "marks": feedback(self.answer, word)} for word in self.guesses],
+                 "known_letters": " ".join(c if i in known else "_" for i, c in enumerate(self.answer))}
+        if reveal:
+            state.update(host_only_answer=self.answer, host_only_definition=self.definition)
+        return state
 
 
 def render(game: Game, font_path: Path) -> bytes:
