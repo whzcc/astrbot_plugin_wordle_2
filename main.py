@@ -9,7 +9,7 @@ from pathlib import Path
 
 from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.message_components import Image, Plain
-from astrbot.api.star import Context, Star
+from astrbot.api.star import Context, Star, StarTools
 from astrbot.core.star.filter.command import GreedyStr
 from spellchecker import SpellChecker
 
@@ -59,6 +59,9 @@ class Wordle(Star):
         self.patterns = ()
         self.root = Path(__file__).parent
         self.ttl = 4 * 3600
+        self.font_path = self.root / "MinecraftAE.ttf"
+        if context is not None:
+            self.font_path = StarTools.get_data_dir("astrbot_plugin_wordle_2") / "board.ttf"
 
     async def initialize(self):
         self.words = await asyncio.to_thread(load_words, self.root / "wordlist")
@@ -152,7 +155,7 @@ class Wordle(Star):
             snapshot = Game(game.answer, game.definition, list(game.guesses), set(game.hints))
         async with self.render_slots:
             try:
-                return text, await asyncio.to_thread(render, snapshot, self.root / "MinecraftAE.ttf")
+                return text, await asyncio.to_thread(render, snapshot, self.font_path)
             except Exception as exc:
                 self.logger.warning("Wordle board render failed (%s)", type(exc).__name__)
                 return text + "\n棋盘暂时无法生成。", None

@@ -15,8 +15,8 @@
 - 自定义词库位于 wordlist/，JSON 文件格式保留原有词条及“中释”；额外拼写规则使用分号分隔的完整匹配正则。
 - 游戏按 AstrBot 会话隔离，4 小时无操作自动过期。
 
-旧消息版和旧指令版均需先备份配置及自定义词表，停用旧插件，再安装统一版并在管理面板重新填写配置；变更插件 ID 后设置不会自动继承，运行中游戏不会迁移。QA 分支仅用于测试，勿用于生产。
+旧消息版和旧指令版均需先备份配置及自定义词表，停用旧插件，再安装统一版并在管理面板重新填写配置；变更插件 ID 后设置不会自动继承，运行中游戏不会迁移。
 
 来源：[原始 Wordle 插件](https://github.com/Raven95676/astrbot_plugin_wordle)，词表来自 [nonebot-plugin-wordle](https://github.com/noneplugin/nonebot-plugin-wordle)。保留原项目 AGPL-3.0 许可与贡献者署名。
 
-依赖在 requirements.txt 声明，不运行时安装。图片使用内存字节发送，不创建临时文件；如无原字体，使用 Pillow 内置字体。保留已有字体资源。
+依赖在 requirements.txt 声明，不运行时安装。图片使用内存字节发送，不创建临时文件；如无原字体，使用 Pillow 内置字体。正式包采用 Pillow 默认字体。自定义字体可放至 AstrBot 插件数据目录 `astrbot_plugin_wordle_2/board.ttf`，重启插件后生效。
