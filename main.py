@@ -7,6 +7,7 @@ import re
 import time
 from pathlib import Path
 
+from astrbot.api.agents import TextPart
 from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.message_components import Image, Plain
 from astrbot.api.star import Context, Star, StarTools
@@ -210,7 +211,13 @@ class Wordle(Star):
             if not entry or not entry[0].llm_hosted:
                 return
             state = self._host_state(event)
-        req.system_prompt = (req.system_prompt or "") + "\n\n" + self.HOST_RULES + "\n当前真实游戏状态：" + json.dumps(state, ensure_ascii=False)
+        # Per-turn state belongs at the end of the user message, not in the
+        # cacheable system prompt. Do not restore this snapshot into later turns.
+        req.extra_user_content_parts.append(TextPart(
+            text="<wordle_host_context>\n" + self.HOST_RULES
+            + "\n当前真实游戏状态：" + json.dumps(state, ensure_ascii=False)
+            + "\n</wordle_host_context>"
+        ).mark_as_temp())
 
     @filter.llm_tool(name="whzc_wordle_game")
     async def wordle_tool(self, event: AstrMessageEvent, action: str, length: int = 0, guess: str = "", hint_type: str = "letter") -> str:

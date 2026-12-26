@@ -4,6 +4,9 @@ import types
 from pathlib import Path
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock
+from astrbot.api.agents import TextPart
+from astrbot.core.agent.message import dump_messages, load_messages
+from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.star.filter.command import CommandFilter, GreedyStr
 
@@ -97,18 +100,61 @@ class FrameworkTest(IsolatedAsyncioTestCase):
         res=await plugin.wordle_tool(Event("WATER",True),"guess",guess="WATER")
         self.assertIn('"marks": [0, 2, 0, 1, 0]',res)
         self.assertEqual(len(plugin.sessions["test:GroupMessage:1"][0].guesses),1)
-        req=types.SimpleNamespace(system_prompt="original")
+        req=ProviderRequest(prompt="提示", system_prompt="original", extra_user_content_parts=[TextPart(text="existing")])
         await plugin.host_context(Event("提示",True),req)
-        self.assertIn("SALVE",req.system_prompt)
-        self.assertIn("original",req.system_prompt)
+        self.assertEqual(req.system_prompt,"original")
+        self.assertEqual(req.extra_user_content_parts[0].text,"existing")
+        context=req.extra_user_content_parts[1]
+        self.assertIsInstance(context,TextPart)
+        self.assertIn("SALVE",context.text)
+        self.assertIn("药膏",context.text)
+        self.assertTrue(context._no_save)
+        assembled=await req.assemble_context()
+        self.assertEqual(assembled["content"][0]["text"],"提示")
+        self.assertEqual(assembled["content"][1]["text"],"existing")
+        self.assertTrue(assembled["content"][2]["_no_save"])
+        self.assertIn("SALVE",assembled["content"][2]["text"])
+        restored=dump_messages(load_messages([assembled]))
+        self.assertNotIn("SALVE",str(restored))
+        self.assertIn("existing",str(restored))
         plugin.settings["llm_knows_answer"]=False
         res=await plugin.wordle_tool(Event("提示"),"hint")
         self.assertNotIn("SALVE",res)
         self.assertNotIn("药膏",res)
-        req=types.SimpleNamespace(system_prompt="")
+        req=ProviderRequest(system_prompt="")
         await plugin.host_context(Event("提示"),req)
-        self.assertNotIn("SALVE",req.system_prompt)
+        self.assertEqual(req.system_prompt,"")
+        self.assertNotIn("SALVE",req.extra_user_content_parts[0].text)
+        self.assertNotIn("药膏",req.extra_user_content_parts[0].text)
         self.assertIn("SALVE",await plugin.wordle_tool(Event("告诉我答案"),"end"))
+
+    async def test_host_context_isolation_and_cache_prefix(self):
+        plugin=m.Wordle(None,{})
+        self.addAsyncCleanup(plugin.terminate)
+        plugin.words={5:{"SALVE":"药膏","WATER":"水"}}
+        from unittest.mock import patch
+        with patch.object(m.random,"choice",return_value="SALVE"):
+            await plugin.wordle_tool(Event("开始"),"start")
+        before=ProviderRequest(system_prompt="persona")
+        await plugin.host_context(Event("提示"),before)
+        await plugin.wordle_tool(Event("WATER"),"guess",guess="WATER")
+        after=ProviderRequest(system_prompt="persona")
+        await plugin.host_context(Event("提示"),after)
+        self.assertEqual(before.system_prompt,after.system_prompt)
+        self.assertNotEqual(before.extra_user_content_parts[0].text,after.extra_user_content_parts[0].text)
+        self.assertIn('"remaining": 5',after.extra_user_content_parts[0].text)
+        req=ProviderRequest(system_prompt="persona")
+        await plugin.host_context(Event("提示",session="other"),req)
+        self.assertEqual(req.extra_user_content_parts,[])
+        plugin.settings["enable_llm_tool"]=False
+        req=ProviderRequest(system_prompt="persona")
+        await plugin.host_context(Event("提示"),req)
+        self.assertEqual(req.extra_user_content_parts,[])
+        plugin.settings["enable_llm_tool"]=True
+        await collect(plugin.wordle(Event("猜单词",session="command"),""))
+        req=ProviderRequest(system_prompt="persona")
+        await plugin.host_context(Event("提示",session="command"),req)
+        self.assertEqual(req.extra_user_content_parts,[])
 
     async def test_atomic_switch_and_legacy_sequence(self):
         plugin=m.Wordle(None,{})

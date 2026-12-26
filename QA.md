@@ -1,3 +1,9 @@
+## 3.0.3 市场审查修复（2026-12-26）
+
+- 使用 AstrBot 4.30.5 公共 API `astrbot.api.agents.TextPart.mark_as_temp()` 将本轮主持状态追加到 `ProviderRequest.extra_user_content_parts`，不再改写系统提示词。
+- Python 3.12 / AstrBot 4.30.5：17 项 Wordle 自动化测试全部通过；实际 ProviderRequest 组装及历史序列化验证临时标记、原始用户输入与其他内容块保留、状态更新、会话隔离、答案开关及指令模式。
+- 隔离 AstrBot 4.30.5 真实 WebChat adapter 跨插件 27 条消息全部通过。天气上游为模拟响应；本轮未重新调用线上 LLM 或微信，也未测量模型服务商实际缓存命中率。临时内容仍可能出现在原始事件记录中；工具返回仍可能含主持人答案。
+
 ## 2026-12-26 最终发布候选 3.0.2
 
 - Python 3.12 / AstrBot 4.30.5，16 项自动化测试通过；全套三插件 40 项。
